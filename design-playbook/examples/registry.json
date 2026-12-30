@@ -1,0 +1,18 @@
+{
+  "13": {
+    "url": "https://reactbits.dev/r/CountUp-JS-CSS.json",
+    "sha256": "94239a3b991448c37cc4a300c640b8b834814115c82fef04b526d25ee8d7c856"
+  },
+  "15": {
+    "url": "https://magicui.design/r/number-ticker.json",
+    "sha256": "e5900e2805fcfbbd9cd9bdd11ef945c0e83970e806a1c1efc0decc7fcc2caf65"
+  },
+  "16": {
+    "url": "https://ui.shadcn.com/r/styles/new-york-v4/button.json",
+    "sha256": "79dd6f75f8136394442202d6b8b922fb269eaad0a5dba579397c9d5b41f893bb"
+  },
+  "24": {
+    "url": "https://motion-primitives.com/c/text-effect.json",
+    "sha256": "4b93c0ea6b9d747d69b7a244d5279f790a11a784e73713f3fe17a636abf53484"
+  }
+}

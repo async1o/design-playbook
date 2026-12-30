@@ -1,0 +1,7 @@
+interface:
+  display_name: "Дизайн и фронтенд"
+  short_description: "Выбор и проверка приёмов интерфейса по задаче"
+  default_prompt: "Используй $design-playbook для выбора и проверки приёмов для моего интерфейса."
+
+policy:
+  allow_implicit_invocation: true

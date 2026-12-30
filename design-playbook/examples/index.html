@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Оттиск · пробы интерфейса</title><link rel="icon" href="data:,"><link rel="stylesheet" href="ui.css">
+<header><b>◩ ОТТИСК</b><span>Практикум по интерфейсам</span></header>
+<main><nav aria-label="Примеры"><label for="pick">Выбрать пробу</label><select id="pick"></select></nav>
+<article><div id="art"></div><footer><div><small id="number"></small><h1></h1></div><a id="next">Дальше ↗</a></footer></article></main>
+<script type="module">
+const entries=await fetch('list.json').then(r=>r.json())
+const index=Math.max(0,entries.findIndex(c=>c.id===location.search.slice(1)))
+const {id,title,css}=entries[index]
+for(const c of entries)pick.add(new Option(c.id+'  /  '+c.title,c.id,false,c.id===id))
+pick.onchange=()=>location.search=pick.value
+next.href='?'+entries[(index+1)%entries.length].id
+document.querySelector('h1').textContent=title
+document.getElementById('number').textContent='Лист '+(index+1)+' из '+entries.length
+if(css){const link=document.createElement('link');link.rel='stylesheet';link.href=id+'.css';document.head.append(link)}
+const {default:mount}=await import('./'+id+'.js')
+const dispose=await mount(art,matchMedia('(prefers-reduced-motion: reduce)').matches)
+window.addEventListener('pagehide',e=>{if(!e.persisted)dispose?.()},{once:true})
+window.disposeExample=dispose
+art.dataset.ready='true'
+</script></html>

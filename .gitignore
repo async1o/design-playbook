@@ -1,0 +1,16 @@
+# Publish the installable skill and project metadata only.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/design-playbook/
+
+node_modules/
+.registry/
+dist/
+shots/
+coverage/
+.env*
+*.log
+.DS_Store
+Thumbs.db
