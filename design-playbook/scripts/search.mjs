@@ -1,7 +1,7 @@
-// Runtime search. Only the compiled metadata is needed for a shortlist.
+// Runtime search. Rank the whole index, paginate only at the output boundary.
 export const norm=s=>s.toLowerCase().replaceAll('ё','е').replace(/[^a-zа-я0-9]+/g,' ').trim()
 const no=/^(?:без|кроме|исключи|without|avoid|except|no)$/
-const stop=new Set(['react','design','ui','css','html','javascript','web','frontend','js','интерфейс','дизайн'])
+const stop=new Set(['react','design','ui','css','html','javascript','web','frontend','js','интерфейс','дизайн','редактор','карта'])
 const reactOnly=new Set('006 013 014 015 016 023 024 025 026 027 028 046 048 050 052 053 072 073 074 075 076 077 078 080 081 082 083 093 095 096 118'.split(' '))
 const spatial=new Set('002 003 006 019 097 098 099 100 101 102 122'.split(' '))
 
@@ -45,7 +45,7 @@ export function search(index,query){
   const {q,denied}=intent(query,cards)
   if(!q||q==='105'||q==='taste skill'||q==='design taste')return []
   const exact=cards.find(c=>c.title===q||/^\d+$/.test(q)&&Number(c.id)===Number(q))
-  if(exact&&!denied.has(exact.id))return [exact]
+  if(exact&&!denied.has(exact.id))return [{...exact,direct:true}]
   if(/^\d+$/.test(q))return []
   const words=new Set(q.split(' ').filter(w=>w.length>=4&&!stop.has(w)))
   const has=t=>t.length>0&&(' '+q+' ').includes(' '+t+' ')
@@ -70,13 +70,38 @@ export function search(index,query){
     let score=scores.get(c.id)||0
     const named=has(c.title)
     if(named)score+=100+c.title.length
-    for(const term of c.signals.filter(hits))score+=term.includes(' ')?36:18
+    const signals=c.signals.filter(hits)
+    for(const term of signals)score+=term.includes(' ')?36:18
+    let direct=named||signals.length>0
     const tags=c.tags.split(' ')
     for(const word of words){
       if(c.title.split(' ').includes(word))score+=6
-      if(tags.includes(word))score+=12
+      if(tags.includes(word)){
+        score+=12
+        direct=true
+      }
     }
-    if(score>=9)results.push({...c,score})
+    if(score>=9)results.push({...c,score,direct})
   }
-  return results.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id))
+  return results.sort((a,b)=>Number(b.direct)-Number(a.direct)||b.score-a.score||a.id.localeCompare(b.id))
+}
+
+// Only report evidence for the pinned lab versions. Unlisted pairs are unknown.
+export const pairs=[
+  ['006','052','Конфликт. Fiber 9.8.2 требует React >=19 <19.4, NLUX 2.17.1 требует ^18. Раздели сборки или выбери другой чат.'],
+  ['002','101','Конфликт при общей версии Three. В 002 стоит 0.188.0, model-viewer 4.4.0 требует ^0.183.0. В стенде отдельная сборка с 0.183.2.'],
+  ['001','007','Проверено в примере f. Один тикер GSAP для Lenis и ScrollTrigger, при reduce нативная прокрутка.'],
+  ['002','006','Проверено в примере 6. Fiber 9.8.2, Three 0.188.0 и React 19.3.1.'],
+  ...['013','015','024'].map(id=>['005',id,'Проверено с Motion в примере '+Number(id)+'.']),
+  ['001','005','Риск конкуренции за transform. Раздели анимации по обёрткам. Интеграция не проверена.'],
+  ['048','052','Два подхода к чату. Выбери одного владельца диалога и транспорта. Связка не проверена.']
+]
+
+export function compare(ids){
+  const selected=new Set(ids)
+  const lines=pairs.filter(([a,b])=>selected.has(a)&&selected.has(b))
+    .map(([a,b,note])=>a+' + '+b+' · '+note)
+  const unknown=selected.size*(selected.size-1)/2-lines.length
+  if(unknown)lines.push('Пар без данных о совместимости — '+unknown+'. Проверь версии и совместный запуск в проекте.')
+  return lines
 }

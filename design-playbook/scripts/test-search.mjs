@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {cards,cases,compiled,dir,find,read,scenarios} from './library.mjs'
 import {buildLite,buildMap} from './lite.mjs'
-import {search} from './search.mjs'
+import {search,compare,pairs} from './search.mjs'
 
 const lite=buildLite().trim()
 const map=buildMap().trim()
@@ -36,7 +36,8 @@ const tasks=[
   ['таблица с сортировкой','075'],['анимация текста','024'],
   ['product spin 360','101'],['keyboard accessible modal','082'],
   ['node editor','074'],['mix paints','066'],['map markers','072'],
-  ['streaming chat','048'],['GLB material variants','101'],['карта сайта','041']
+  ['streaming chat','048'],['GLB material variants','101'],['карта сайта','041'],
+  ['карта пунктов выдачи','072']
 ]
 for(const [q,expected] of tasks)assert.equal(find(q)[0]?.id,expected,q)
 for(const [q,bad] of [
@@ -52,12 +53,67 @@ const execute=(root,args,error=false)=>{
   const p=spawnSync(process.execPath,[join(root,'scripts/find.mjs'),...args],{encoding:'utf8',timeout:10000})
   assert.equal(p.status,error?1:0,args.join(' ')+' '+p.stderr)
   if(error){assert.equal(p.stdout,'');assert.ok(p.stderr.trim())}
-  else assert.ok(p.stdout.length>0&&p.stdout.length<=8000)
+  else assert.ok(p.stdout.length>0&&p.stdout.length<=(args.includes('--budget')?Number(args[args.indexOf('--budget')+1]):8000))
   return p.stdout
 }
 const run=(...args)=>execute(dir,args)
-assert.equal(run('плавная прокрутка с таймлайном').trim().split('\n').length,3)
-assert.equal(run('--limit','1','лендинг').trim().split('\n').length,1)
+// An explicit limit is optional. Cursor pages must cover every match once in order.
+const rows=out=>Array.from(out.matchAll(/^(\d{3,}) /gm),m=>m[1])
+const ids=q=>find(q).map(c=>c.id)
+const broad='лендинг с 3D и анимацией'
+assert.ok(ids(broad).length>=15)
+for(const q of ['плавная прокрутка с таймлайном','чат',broad]){
+  const out=run(q)
+  assert.ok(out.startsWith('Найдено '+ids(q).length+' ·'))
+  assert.deepEqual(rows(out),ids(q))
+  assert.ok(!out.includes('Далее')&&!out.includes('**Источники**'))
+}
+assert.deepEqual(rows(run('--limit','1','лендинг')),ids('лендинг').slice(0,1))
+assert.deepEqual(rows(run('--limit','15',broad)),ids(broad).slice(0,15))
+function pages(root,args){
+  const parts=[]
+  let offset=0
+  for(;;){
+    const text=execute(root,[...args,'--offset',String(offset)])
+    parts.push(text)
+    const next=text.match(/Далее --offset (\d+)/)
+    if(!next)return parts
+    assert.ok(Number(next[1])>offset&&parts.length<100)
+    offset=Number(next[1])
+  }
+}
+assert.deepEqual(pages(dir,[broad,'--limit','7','--budget','520']).flatMap(rows),ids(broad))
+const many=['001','002','003','004','005','006','007','052','101']
+const picked=pages(dir,['--pick',many.join(',')])
+assert.ok(picked.length>1)
+assert.deepEqual([...picked.join('\n').matchAll(/^### (\d+) ·/gm)].map(m=>m[1]),many)
+for(const id of many)assert.ok(picked.some(part=>part.includes(read('references/tools/'+id+'.md'))))
+assert.match(run('--compare','6,52'),/Конфликт.*React/)
+assert.match(run('--pick','101,002'),/Конфликт.*Three/)
+assert.match(run('--compare','7,1,1'),/Проверено в примере f/)
+assert.match(run('--compare','1,5'),/Риск.*transform/)
+assert.match(run('--compare','001,007,074'),/без данных о совместимости — 2/)
+assert.match(run('--compare','004,063'),/без данных о совместимости — 1/)
+assert.ok(compare(many).at(-1).includes('без данных'))
+assert.match(run('--full','React Flow','--seen','074'),/уже прочитано/)
+assert.deepEqual(rows(run('чат','--seen','048')),ids('чат'))
+assert.ok(!run('чат','--seen','048').includes(find('048')[0].brief))
+const main=JSON.parse(read('examples/package-lock.json')).packages
+const legacy=JSON.parse(read('examples/legacy/package-lock.json')).packages
+const fiber=main['node_modules/@react-three/fiber'],nlux=legacy['node_modules/@nlux/react']
+for(const item of [fiber,nlux]){
+  const conflict=compare(['006','052'])[0]
+  assert.ok(conflict.includes(item.version)&&conflict.includes(item.peerDependencies.react))
+}
+const viewer=legacy['node_modules/@google/model-viewer']
+for(const v of [viewer.version,viewer.peerDependencies.three,main['node_modules/three'].version,legacy['node_modules/three'].version])
+  assert.ok(compare(['002','101'])[0].includes(v))
+const keys=new Set()
+for(const [a,b] of pairs){
+  const key=[a,b].sort().join(',')
+  assert.ok(a!==b&&find(a).length&&find(b).length&&!keys.has(key))
+  keys.add(key)
+}
 assert.ok(!run('покрутить кресло').includes('**Источники**'))
 assert.equal(run('--full','React Flow').trim(),read('references/tools/074.md'))
 assert.equal(run('--pick','1,001').trim(),read('references/tools/001.md'))
@@ -71,11 +127,22 @@ for(const [i,s] of scenarios.entries()){
   assert.ok(result.includes(s.trim())&&!scenarios.some(other=>other!==s&&result.includes(other.trim())))
 }
 for(const args of [
-  ['--pick','105'],['--pick','0'],['--pick','1,2,3,4'],['--pick','1,missing'],
+  ['--pick','105'],['--pick','0'],['--pick','1,missing'],['--compare','1,001'],
   ['--pick','../SKILL.md'],['--example','../SKILL'],['--example','003'],
-  ['--scenario','0'],['--budget','256','--pick','074'],['--limit','10','чат'],
+  ['--scenario','0'],['--budget','256','--pick','074'],['--limit','0','чат'],
+  ['--offset','-1','чат'],['--offset','7','чат'],['--seen','105','чат'],
+  ['--compare','1,105'],['--pick','1,2','--compare','1,2'],
   ['--pick','101','--full'],['--pick','001','--example','105']
 ])execute(dir,args,true)
+
+// Large synthetic index: check actual command output at both ends, not just ranking.
+const large={...compiled,cards:[...compiled.cards]}
+for(let i=large.cards.length;i<10000;i++){
+  const id=String(i+10000)
+  large.cards.push({id,title:'fixture '+id,name:'Fixture '+id,signals:['fixture'],tags:'',brief:'test',state:'Обзор',recipes:[]})
+}
+assert.equal(search(large,'19999')[0].name,'Fixture 19999')
+assert.deepEqual(search(large,'покрутить кресло'),find('покрутить кресло'))
 
 // Neither the corpus nor the example tree is present. One card must suffice for --full.
 const tmp=mkdtempSync(join(tmpdir(),'playbook-'))
@@ -88,19 +155,24 @@ try{
   assert.equal(execute(tmp,['покрутить кресло']),run('покрутить кресло'))
   copy('references/tools/101.md')
   assert.equal(execute(tmp,['--full','101']),run('--full','101'))
+  // 002 is absent on disk. A seen card stays in compatibility checks without being opened.
+  const fresh=execute(tmp,['--pick','002,101,101','--seen','2'])
+  assert.ok(fresh.includes('Конфликт')&&fresh.includes('уже прочитано')&&fresh.includes(read('references/tools/101.md')))
+  assert.equal(fresh.split('### ').length,2)
+  assert.deepEqual(rows(execute(tmp,[broad])),ids(broad))
   writeFileSync(join(tmp,'references/tools/101.md'),'stale')
   execute(tmp,['--full','101'],true)
+  writeFileSync(join(tmp,'references/search.json'),JSON.stringify(large))
+  const count=large.cards.length-compiled.cards.length
+  const first=execute(tmp,['fixture'])
+  assert.ok(first.startsWith('Найдено '+count+' ·'))
+  assert.ok(first.includes('Далее --offset '+rows(first).length))
+  const last=execute(tmp,['fixture','--offset',String(count-1)])
+  assert.deepEqual(rows(last),['19999'])
+  assert.ok(!last.includes('--offset'))
 }finally{
   for(const path of written)unlinkSync(path)
   for(const d of ['scripts','references/tools','references',''])rmdirSync(join(tmp,d))
 }
 
-// Scale fixture uses invented entries only in memory. The returned shortlist stays bounded.
-const large={...compiled,cards:[...compiled.cards]}
-for(let i=large.cards.length;i<10000;i++){
-  const id=String(i+10000)
-  large.cards.push({id,title:'fixture '+id,name:'Fixture '+id,signals:['fixture'],tags:'',brief:'test',state:'Обзор',recipes:[]})
-}
-assert.equal(search(large,'19999')[0].name,'Fixture 19999')
-assert.deepEqual(search(large,'покрутить кресло').slice(0,3),find('покрутить кресло').slice(0,3))
-console.log('Проверено',cards.length,'позиций,',tasks.length,'задач RU/EN,',cases.length,'проб и',scenarios.length,'сценариев. Ограничения, выборочное чтение и тест индекса на 10 000 записях прошли.')
+console.log('Проверены позиции ('+cards.length+'), задачи RU/EN ('+tasks.length+'), примеры ('+cases.length+'), сценарии ('+scenarios.length+'), пары ('+pairs.length+'), страницы, пропуск прочитанного и индекс на 10 000 записях.')

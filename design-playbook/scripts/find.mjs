@@ -1,72 +1,122 @@
 import fs from 'node:fs'
 import {parseArgs} from 'node:util'
-import {search} from './search.mjs'
+import {search,compare} from './search.mjs'
 
 const read=file=>fs.readFileSync(new URL('../'+file,import.meta.url),'utf8').replaceAll('\r','').trim()
 const usage=[
-  'node scripts/find.mjs "задача"  [--limit 1..5]  [--full]',
-  'node scripts/find.mjs --pick 001,007  [--example f]  [--scenario 1]',
+  'node scripts/find.mjs "задача"  [--limit N] [--offset N] [--full]',
+  'node scripts/find.mjs --compare 001,007,005',
+  'node scripts/find.mjs --pick 001,007  [--seen 001] [--example f] [--scenario 1]',
   'node scripts/find.mjs --example 048   или   --scenario 4',
-  'По умолчанию три подсказки. --full открывает первую карточку. --pick принимает до трёх ID через запятую.',
-  'Лимит ответа --budget 256..12000 знаков UTF-16, обычно 8000. Большие блоки запрашивай отдельно.'
+  'По умолчанию все совпадения. --full открывает первую карточку. --seen отмечает ранее прочитанные ID.',
+  'Размер страницы --budget 256..12000 знаков UTF-16, обычно 8000. Для продолжения замени --offset.'
 ].join('\n')
 const fail=message=>{throw Error(message)}
-function number(s,min,max){
+function number(s,min,max=Number.MAX_SAFE_INTEGER){
   if(!/^\d+$/.test(s)||Number(s)<min||Number(s)>max)fail('Нужно целое число от '+min+' до '+max+'.')
   return Number(s)
 }
+
+// Pages contain complete entries. Offsets count entries, including the optional scenario and example.
+function page(items,render,{offset,limit,budget,heading='',separator='\n'}){
+  const total=items.length
+  if(offset>=total)fail('Смещение вне выдачи. Всего '+total+'.')
+  const rows=[]
+  let length=0
+  for(let i=offset;i<total&&rows.length<limit;i++){
+    const row=render(items[i])
+    const next=i+1<total?'\nДалее --offset '+(i+1):''
+    const extra=(rows.length?separator.length:0)+row.length
+    const needed=heading.length+length+extra+next.length+1
+    if(needed>budget){
+      if(!rows.length)fail('Для целого блока нужно '+needed+' знаков. Увеличьте --budget или разделите запрос.')
+      break
+    }
+    length+=extra
+    rows.push(row)
+  }
+  const end=offset+rows.length
+  return heading+rows.join(separator)+(end<total?'\nДалее --offset '+end:'')
+}
+
+function details(c){
+  const body=read('references/tools/'+c.id+'.md')
+  if(!body.startsWith('### '+c.id+' · '+c.name+'\n')||!body.includes('**Коротко** — '+c.brief+'\n')||body.includes('**Граница проверки** — Только учёт'))
+    fail('Индекс устарел. Пересоберите его по references/update.md.')
+  return body
+}
+
+function example(id){
+  const md=id==='114'
+  const file=md?'DESIGN.md':(['52','101'].includes(id)?'legacy/':'cases/')+id+'.jsx'
+  const fence=String.fromCharCode(96).repeat(3)
+  const note=md?'Проверка CLI.':/^[a-z]$/.test(id)?'Дополнительная проба.':'Проверенная проба из стенда.'
+  return note+' examples/'+file+' · зависимости и запуск в references/lab.md\n\n'+fence+(md?'md':'jsx')+'\n'+read('examples/'+file)+'\n'+fence
+}
+
+function scenario(n){
+  const scene=read('references/scenarios.md').split(/(?=^### \d+\. )/m).find(s=>s.startsWith('### '+n+'. '))
+  if(!scene)fail('Нет такого сценария.')
+  return 'Сценарий применения. Совместимость проверяй отдельно.\n\n'+scene.trim()
+}
+
 function run(){
   const str={type:'string'},flag={type:'boolean'}
   const {values:v,positionals}=parseArgs({allowPositionals:true,options:{
-    pick:str,example:str,scenario:str,limit:str,budget:str,full:flag,help:flag
+    pick:str,example:str,scenario:str,compare:str,seen:str,offset:str,limit:str,budget:str,full:flag,help:flag
   }})
   if(v.help)return usage
-  const limit=number(v.limit??'3',1,5),budget=number(v.budget??'8000',256,12000)
+  const opts={offset:number(v.offset??'0',0),limit:v.limit===undefined?Infinity:number(v.limit,1),budget:number(v.budget??'8000',256,12000)}
   const index=JSON.parse(read('references/search.json'))
   if(index.version!==1)fail('Пересоберите индекс по references/update.md.')
-  const card=id=>index.cards.find(c=>c.id===id)||fail('Нет доступной карточки '+id+'.')
-  const blocks=[]
+  const lookup=new Map(index.cards.map(c=>[c.id,c]))
+  const card=id=>lookup.get(id)||fail('Нет доступной карточки '+id+'.')
+  const ids=s=>[...new Set(s.split(',').map(t=>card(String(number(t.trim(),1)).padStart(3,'0')).id))]
+  const seen=new Set(v.seen===undefined?[]:ids(v.seen))
   const query=positionals.join(' ').trim()
-  const details=c=>{
-    const body=read('references/tools/'+c.id+'.md')
-    if(!body.startsWith('### '+c.id+' · '+c.name+'\n')||!body.includes('**Коротко** — '+c.brief+'\n')||body.includes('**Граница проверки** — Только учёт'))
-      fail('Индекс устарел. Пересоберите его по references/update.md.')
-    blocks.push(body)
+  const extras=v.scenario!==undefined||v.example!==undefined
+  if(v.compare!==undefined){
+    if(query||v.full||v.pick!==undefined||extras)fail('Передайте --compare отдельно от поиска и чтения.')
+    const list=ids(v.compare)
+    if(list.length<2)fail('Для сравнения нужны разные ID.')
+    return page(compare(list),s=>s,opts)
   }
+
+  const blocks=[]
+  const addCard=c=>blocks.push(seen.has(c.id)?()=>c.id+' '+c.name+' · уже прочитано':()=>details(c))
+  let heading=''
   if(v.pick!==undefined){
     if(query||v.full)fail('Для --pick укажите только ID, без запроса и --full.')
-    const ids=[...new Set(v.pick.split(',').map(s=>String(number(s.trim(),1,Number.MAX_SAFE_INTEGER)).padStart(3,'0')))]
-    if(ids.length>3)fail('Выберите до трёх инструментов на один этап.')
-    ids.forEach(id=>details(card(id)))
+    const list=ids(v.pick)
+    heading=compare(list).map(note=>note+'\n').join('')
+    list.forEach(id=>addCard(card(id)))
   }else if(query){
-    const hits=search(index,query).slice(0,limit)
+    const hits=search(index,query)
     if(!hits.length)return 'Нет совпадений. Уточните действие или найдите направление в references/map.md. Для простого случая рассмотрите встроенные средства проекта.'
-    if(v.full)details(hits[0])
-    else blocks.push(hits.map(c=>[
-      c.id+' '+c.name+' ['+c.state+']',c.brief,
-      c.example?'Пример '+c.example+'.':'',c.recipes.length?'Сценарий '+c.recipes.join(', ')+'.':''
-    ].filter(Boolean).join(' ')).join('\n'))
-  }else if(v.full||v.example===undefined&&v.scenario===undefined)fail(usage)
+    if(v.full)addCard(hits[0])
+    else{
+      if(extras)fail('Для примера или сценария укажите --pick, --full или запросите его отдельно.')
+      const total=hits.length
+      const direct=hits.filter(c=>c.direct).length
+      heading='Найдено '+total+(direct?' · по названию или признакам (*) '+direct:'')+' · по теме '+(total-direct)+'\n'
+      return page(hits,c=>{
+        const prefix=c.id+' '+c.name+(c.direct?' *':'')+' · '
+        if(seen.has(c.id))return prefix+'уже прочитано'
+        return prefix+c.brief+' ['+c.state+(c.example?' '+c.example:'')+(c.recipes.length?', сценарий '+c.recipes.join(','):'')+']'
+      },{...opts,heading})
+    }
+  }else if(v.full||!extras)fail(usage)
   if(v.scenario!==undefined){
-    const n=number(v.scenario,1,999)
-    const scene=read('references/scenarios.md').split(/(?=^### \d+\. )/m).find(s=>s.startsWith('### '+n+'. '))
-    if(!scene)fail('Нет такого сценария.')
-    blocks.push('Сценарий применения. Совместимость проверяй отдельно.\n\n'+scene.trim())
+    const n=number(v.scenario,1)
+    blocks.push(()=>scenario(n))
   }
   if(v.example!==undefined){
-    const key=v.example
-    const id=/^[a-z]$/.test(key)?key:String(number(key,1,Number.MAX_SAFE_INTEGER))
+    const id=/^[a-z]$/.test(v.example)?v.example:String(number(v.example,1))
     if(/^\d/.test(id)&&card(id.padStart(3,'0')).example!==id)
       fail('Для '+id+' нет проверенного примера. См. границу проверки в карточке.')
-    const md=id==='114'
-    const file=md?'DESIGN.md':(['52','101'].includes(id)?'legacy/':'cases/')+id+'.jsx'
-    const fence=String.fromCharCode(96).repeat(3)
-    const note=md?'Проверка CLI.':/^[a-z]$/.test(id)?'Дополнительная проба.':'Проверенная проба из стенда.'
-    blocks.push(note+' examples/'+file+' · зависимости и запуск в references/lab.md\n\n'+fence+(md?'md':'jsx')+'\n'+read('examples/'+file)+'\n'+fence)
+    blocks.push(()=>example(id))
   }
-  const result=blocks.join('\n\n')
-  if(result.length+1>budget)fail('Нужно '+(result.length+1)+' знаков. Уменьшите выборку или запросите пример отдельно.')
-  return result
+  return page(blocks,fn=>fn(),{...opts,heading,separator:'\n\n'})
 }
 try{console.log(run())}catch(e){
   console.error(e.code==='ENOENT'?'Файл не найден. Проверьте номер примера и комплектность пакета.':e.message)
