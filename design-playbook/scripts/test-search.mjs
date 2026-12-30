@@ -13,15 +13,19 @@ const map=buildMap().trim()
 assert.equal(read('references/map.md'),map,'Устарела карта направлений')
 assert.equal(read('references/lite.md'),lite,'Устарел Lite')
 assert.deepEqual(JSON.parse(read('references/search.json')),JSON.parse(JSON.stringify(compiled)),'Пересоберите индекс')
+const entries=lite.split('\n').filter(l=>/^- \d{3,} /.test(l))
+const liteRows=new Map(entries.map(l=>[l.split(' ')[1],l]))
+const mapIds=new Set([...map.matchAll(/(?:— |, )(\d{3,}) /g)].map(m=>m[1]))
+assert.equal(entries.length,cards.length)
 for(const c of cards){
-  assert.equal(lite.split('\n').filter(l=>l.startsWith('- '+c.id+' ')).length,1,c.id)
-  assert.ok(lite.includes(c.brief))
-  assert.equal(map.includes(c.id+' '+c.name),c.state!=='Архив',c.id)
+  const entry=liteRows.get(c.id)
+  assert.ok(entry?.includes(c.brief),c.id)
+  assert.equal(mapIds.has(c.id),c.state!=='Архив',c.id)
   if(c.state==='Архив'){
     assert.ok(!find(c.id).length&&!find(c.name).length)
     continue
   }
-  assert.ok(lite.includes('['+c.name+']('+c.url+')'))
+  assert.ok(entry.includes('['+c.name+']('+c.url+')'))
   assert.equal(find(c.id)[0].id,c.id)
   assert.equal(find(c.name)[0].id,c.id)
 }
@@ -37,7 +41,7 @@ const tasks=[
   ['product spin 360','101'],['keyboard accessible modal','082'],
   ['node editor','074'],['mix paints','066'],['map markers','072'],
   ['streaming chat','048'],['GLB material variants','101'],['карта сайта','041'],
-  ['карта пунктов выдачи','072']
+  ['карта пунктов выдачи','072'],['ReactFlow','074'],['ThreeJS','002'],['EvilCharts','038']
 ]
 for(const [q,expected] of tasks)assert.equal(find(q)[0]?.id,expected,q)
 for(const [q,bad] of [
@@ -45,10 +49,14 @@ for(const [q,bad] of [
   ['карточка товара без 3D',['003','101','006','002']],
   ['форма без React',['082','023','078','016','006']],
   ['карта сайта',['072','068']],['prefers-reduced-motion',['005','001']],
-  ['поле ввода без Base UI',['082']]
+  ['поле ввода без Base UI',['082']],['анимация без React и GSAP',['006','001']],
+  ['форма на чистом CSS',['082','023','016']]
 ])assert.ok(!find(q).some(c=>bad.includes(c.id)),q)
 assert.deepEqual(find('настрой базу данных'),[])
 assert.deepEqual(find(''),[])
+function ids(q){return find(q).map(c=>c.id)}
+assert.ok(ids('панель с картой и карточкой товара').includes('072'))
+assert.ok(ids('без GSAP и карта пунктов выдачи').includes('072'))
 const execute=(root,args,error=false)=>{
   const p=spawnSync(process.execPath,[join(root,'scripts/find.mjs'),...args],{encoding:'utf8',timeout:10000})
   assert.equal(p.status,error?1:0,args.join(' ')+' '+p.stderr)
@@ -59,14 +67,13 @@ const execute=(root,args,error=false)=>{
 const run=(...args)=>execute(dir,args)
 // An explicit limit is optional. Cursor pages must cover every match once in order.
 const rows=out=>Array.from(out.matchAll(/^(\d{3,}) /gm),m=>m[1])
-const ids=q=>find(q).map(c=>c.id)
 const broad='лендинг с 3D и анимацией'
 assert.ok(ids(broad).length>=15)
 for(const q of ['плавная прокрутка с таймлайном','чат',broad]){
-  const out=run(q)
-  assert.ok(out.startsWith('Найдено '+ids(q).length+' ·'))
-  assert.deepEqual(rows(out),ids(q))
-  assert.ok(!out.includes('Далее')&&!out.includes('**Источники**'))
+  const parts=pages(dir,[q])
+  assert.ok(parts[0].startsWith('Найдено '+ids(q).length+' ·'))
+  assert.deepEqual(parts.flatMap(rows),ids(q))
+  assert.ok(parts.every(s=>s.length<=3000&&!s.includes('**Источники**')))
 }
 assert.deepEqual(rows(run('--limit','1','лендинг')),ids('лендинг').slice(0,1))
 assert.deepEqual(rows(run('--limit','15',broad)),ids(broad).slice(0,15))
@@ -78,7 +85,7 @@ function pages(root,args){
     parts.push(text)
     const next=text.match(/Далее --offset (\d+)/)
     if(!next)return parts
-    assert.ok(Number(next[1])>offset&&parts.length<100)
+    assert.ok(Number(next[1])>offset&&parts.length<=cards.length+pairs.length+2)
     offset=Number(next[1])
   }
 }
@@ -87,7 +94,7 @@ const many=['001','002','003','004','005','006','007','052','101']
 const picked=pages(dir,['--pick',many.join(',')])
 assert.ok(picked.length>1)
 assert.deepEqual([...picked.join('\n').matchAll(/^### (\d+) ·/gm)].map(m=>m[1]),many)
-for(const id of many)assert.ok(picked.some(part=>part.includes(read('references/tools/'+id+'.md'))))
+for(const id of many)assert.ok(picked.some(part=>part.includes(read('references/tools/'+id+'.md').split(' В подборках — ')[0])))
 assert.match(run('--compare','6,52'),/Конфликт.*React/)
 assert.match(run('--pick','101,002'),/Конфликт.*Three/)
 assert.match(run('--compare','7,1,1'),/Проверено в примере f/)
@@ -96,7 +103,7 @@ assert.match(run('--compare','001,007,074'),/без данных о совмес
 assert.match(run('--compare','004,063'),/без данных о совместимости — 1/)
 assert.ok(compare(many).at(-1).includes('без данных'))
 assert.match(run('--full','React Flow','--seen','074'),/уже прочитано/)
-assert.deepEqual(rows(run('чат','--seen','048')),ids('чат'))
+assert.deepEqual(pages(dir,['чат','--seen','048']).flatMap(rows),ids('чат'))
 assert.ok(!run('чат','--seen','048').includes(find('048')[0].brief))
 const main=JSON.parse(read('examples/package-lock.json')).packages
 const legacy=JSON.parse(read('examples/legacy/package-lock.json')).packages
@@ -116,7 +123,12 @@ for(const [a,b] of pairs){
 }
 assert.ok(!run('покрутить кресло').includes('**Источники**'))
 assert.equal(run('--full','React Flow').trim(),read('references/tools/074.md'))
-assert.equal(run('--pick','1,001').trim(),read('references/tools/001.md'))
+assert.equal(run('--pick','1,001'),run('--pick','1'))
+assert.match(run('чат на React 19'),/Требует React 18/)
+assert.match(run('кнопка без библиотек'),/встроенными средствами/)
+assert.ok(run('--pick','016').length<run('--full','016').length)
+assert.doesNotMatch(run('--pick','001'),/Сигналы выбора|Поиск — /)
+assert.match(run('001'),/§\d/)
 const mix=run('--pick','001,007','--example','f')
 assert.ok(mix.includes(read('examples/cases/f.jsx'))&&mix.includes('gsap@')&&mix.includes('lenis@'))
 assert.equal(mix.split('### ').length,3)
@@ -130,7 +142,7 @@ for(const args of [
   ['--pick','105'],['--pick','0'],['--pick','1,missing'],['--compare','1,001'],
   ['--pick','../SKILL.md'],['--example','../SKILL'],['--example','003'],
   ['--scenario','0'],['--budget','256','--pick','074'],['--limit','0','чат'],
-  ['--offset','-1','чат'],['--offset','7','чат'],['--seen','105','чат'],
+  ['--offset','-1','чат'],['--offset',String(ids('чат').length),'чат'],['--seen','105','чат'],
   ['--compare','1,105'],['--pick','1,2','--compare','1,2'],
   ['--pick','101','--full'],['--pick','001','--example','105']
 ])execute(dir,args,true)
@@ -157,15 +169,15 @@ try{
   assert.equal(execute(tmp,['--full','101']),run('--full','101'))
   // 002 is absent on disk. A seen card stays in compatibility checks without being opened.
   const fresh=execute(tmp,['--pick','002,101,101','--seen','2'])
-  assert.ok(fresh.includes('Конфликт')&&fresh.includes('уже прочитано')&&fresh.includes(read('references/tools/101.md')))
+  assert.ok(fresh.includes('Конфликт')&&fresh.includes('уже прочитано')&&fresh.includes(read('references/tools/101.md').split(' В подборках — ')[0]))
   assert.equal(fresh.split('### ').length,2)
-  assert.deepEqual(rows(execute(tmp,[broad])),ids(broad))
+  assert.deepEqual(pages(tmp,[broad]).flatMap(rows),ids(broad))
   writeFileSync(join(tmp,'references/tools/101.md'),'stale')
   execute(tmp,['--full','101'],true)
   writeFileSync(join(tmp,'references/search.json'),JSON.stringify(large))
   const count=large.cards.length-compiled.cards.length
   const first=execute(tmp,['fixture'])
-  assert.ok(first.startsWith('Найдено '+count+' ·'))
+  assert.ok(first.length<=3000&&first.startsWith('Найдено '+count+' ·'))
   assert.ok(first.includes('Далее --offset '+rows(first).length))
   const last=execute(tmp,['fixture','--offset',String(count-1)])
   assert.deepEqual(rows(last),['19999'])

@@ -9,7 +9,7 @@ const usage=[
   'node scripts/find.mjs --pick 001,007  [--seen 001] [--example f] [--scenario 1]',
   'node scripts/find.mjs --example 048   или   --scenario 4',
   'По умолчанию все совпадения. --full открывает первую карточку. --seen отмечает ранее прочитанные ID.',
-  'Размер страницы --budget 256..12000 знаков UTF-16, обычно 8000. Для продолжения замени --offset.'
+  'Размер страницы --budget 256..12000 знаков UTF-16, поиск 3000, детали 8000. Для продолжения замени --offset.'
 ].join('\n')
 const fail=message=>{throw Error(message)}
 function number(s,min,max=Number.MAX_SAFE_INTEGER){
@@ -39,18 +39,23 @@ function page(items,render,{offset,limit,budget,heading='',separator='\n'}){
   return heading+rows.join(separator)+(end<total?'\nДалее --offset '+end:'')
 }
 
-function details(c){
+function details(c,full){
   const body=read('references/tools/'+c.id+'.md')
   if(!body.startsWith('### '+c.id+' · '+c.name+'\n')||!body.includes('**Коротко** — '+c.brief+'\n')||body.includes('**Граница проверки** — Только учёт'))
     fail('Индекс устарел. Пересоберите его по references/update.md.')
-  return body
+  // Keep the API, license and primary sources intact as the list of videos grows.
+  if(full)return body
+  return body.split('\n\nСигналы выбора — ')[0].replace(/ В подборках — (.+)$/m,(line,items)=>{
+    const count=(items.match(/№ \d+ · /g)||[]).length
+    return count>3?' Упоминаний — '+count+'. См. '+c.id+'.md.':line
+  })
 }
 
-function example(id){
+function example(id,legacy){
   const md=id==='114'
-  const file=md?'DESIGN.md':(['52','101'].includes(id)?'legacy/':'cases/')+id+'.jsx'
+  const file=md?'DESIGN.md':(legacy?'legacy/':'cases/')+id+'.jsx'
   const fence=String.fromCharCode(96).repeat(3)
-  const note=md?'Проверка CLI.':/^[a-z]$/.test(id)?'Дополнительная проба.':'Проверенная проба из стенда.'
+  const note=md?'Проверка CLI.':/^[a-z]/.test(id)?'Дополнительная проба.':'Проверенная проба из стенда.'
   return note+' examples/'+file+' · зависимости и запуск в references/lab.md\n\n'+fence+(md?'md':'jsx')+'\n'+read('examples/'+file)+'\n'+fence
 }
 
@@ -83,12 +88,12 @@ function run(){
   }
 
   const blocks=[]
-  const addCard=c=>blocks.push(seen.has(c.id)?()=>c.id+' '+c.name+' · уже прочитано':()=>details(c))
+  const addCard=c=>blocks.push(seen.has(c.id)?()=>c.id+' '+c.name+' · уже прочитано':()=>details(c,v.full))
   let heading=''
   if(v.pick!==undefined){
     if(query||v.full)fail('Для --pick укажите только ID, без запроса и --full.')
     const list=ids(v.pick)
-    heading=compare(list).map(note=>note+'\n').join('')
+    for(const note of compare(list))blocks.push(()=>note)
     list.forEach(id=>addCard(card(id)))
   }else if(query){
     const hits=search(index,query)
@@ -98,12 +103,14 @@ function run(){
       if(extras)fail('Для примера или сценария укажите --pick, --full или запросите его отдельно.')
       const total=hits.length
       const direct=hits.filter(c=>c.direct).length
-      heading='Найдено '+total+(direct?' · по названию или признакам (*) '+direct:'')+' · по теме '+(total-direct)+'\n'
+      heading='Найдено '+total+(direct?' · по признакам (*) '+direct:'')+' · по теме '+(total-direct)+'\n'
+      if(hits[0].nativeOnly)heading+='Только как ориентиры. Реализуй встроенными средствами.\n'
       return page(hits,c=>{
         const prefix=c.id+' '+c.name+(c.direct?' *':'')+' · '
         if(seen.has(c.id))return prefix+'уже прочитано'
-        return prefix+c.brief+' ['+c.state+(c.example?' '+c.example:'')+(c.recipes.length?', сценарий '+c.recipes.join(','):'')+']'
-      },{...opts,heading})
+        const scenario=c.direct&&c.recipes?.length?' · §'+c.recipes.join(','):''
+        return prefix+c.brief+' ['+c.state+(c.example?' '+c.example:'')+scenario+(c.notice?' · '+c.notice:'')+']'
+      },{...opts,heading,budget:v.budget===undefined?3000:opts.budget})
     }
   }else if(v.full||!extras)fail(usage)
   if(v.scenario!==undefined){
@@ -111,10 +118,11 @@ function run(){
     blocks.push(()=>scenario(n))
   }
   if(v.example!==undefined){
-    const id=/^[a-z]$/.test(v.example)?v.example:String(number(v.example,1))
-    if(/^\d/.test(id)&&card(id.padStart(3,'0')).example!==id)
+    const id=/^[a-z][a-z0-9-]*$/.test(v.example)?v.example:String(number(v.example,1))
+    const tool=/^\d/.test(id)?card(id.padStart(3,'0')):null
+    if(tool&&tool.example!==id)
       fail('Для '+id+' нет проверенного примера. См. границу проверки в карточке.')
-    blocks.push(()=>example(id))
+    blocks.push(()=>example(id,tool?.legacy))
   }
   return page(blocks,fn=>fn(),{...opts,heading,separator:'\n\n'})
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {cards,find,routes,byNumber,read,cases} from './library.mjs'
+import {cards,find,routes,byNumber,read,cases,norm} from './library.mjs'
 const ids=new Set(routes.flatMap(r=>r.ids))
 const names=new Set()
 for(const id of ids)assert.ok(byNumber(id),'Ссылка на отсутствующую карточку '+id)
@@ -7,8 +7,9 @@ for(const c of cards){
   assert.ok(c.name&&c.lead&&c.body.startsWith('### '+c.id+' · '),c.path)
   assert.equal(String(Number(c.id)).padStart(3,'0'),c.id)
   assert.ok(c.brief&&c.brief.length<=160&&c.url,'Нужны краткое описание до 160 знаков и источник у '+c.id)
-  assert.ok(!names.has(c.name.toLowerCase()),'Дубль '+c.name)
-  names.add(c.name.toLowerCase())
+  const key=norm(c.name).replaceAll(' ','')
+  assert.ok(key&&!names.has(key),'Проверь совпадение имён '+c.name)
+  names.add(key)
   assert.equal(ids.has(c.id),c.state!=='Архив',c.id)
   assert.ok(c.body.includes('**Связь с проектом**'),c.id)
   if(c.state!=='Архив'){
@@ -17,10 +18,14 @@ for(const c of cards){
   }
   for(const [,url] of c.body.matchAll(/\]\((https?:[^)]+)\)/g))assert.ok(new URL(url).hostname,c.path)
   for(const key of ['Когда выбирать','Порядок работы','Риск и запасной путь','Проверка на задаче','Граница проверки','Версия','Лицензия','Источники'])assert.ok(c.body.includes('**'+key+'**'),c.id+' '+key)
-  assert.ok(c.body.includes('https://www.instagram.com/')&&!c.body.includes('[](')&&!c.body.includes('undefined'),c.path)
+  assert.ok(/ В подборках — (?:\[№ |№ )\d+ · /u.test(c.body)&&!c.body.includes('[](')&&!c.body.includes('undefined'),c.path)
   if(c.state==='Браузер')assert.ok(cases.some(x=>Number(x.id)===Number(c.id)&&c.body.includes(x.file.slice(9))),c.id)
 }
-for(const c of cases)if(/^\d+$/.test(c.id))assert.equal(byNumber(c.id).state,'Браузер')
+for(const c of cases){
+  assert.ok(/^(?:[1-9]\d*|[a-z][a-z0-9-]*)$/.test(c.id)&&c.title&&c.code.startsWith('// '),c.file)
+  if(/^\d+$/.test(c.id))assert.equal(byNumber(c.id)?.state,'Браузер',c.id)
+  else assert.ok(c.file.startsWith('examples/cases/'),c.file)
+}
 for(const [q,n] of [['показать товар с вращением',101],['чат с локальным адаптером',48],['редактор узлов',74],['пункты выдачи на карте',72],['кнопка диалога с фокусом',82],['смешивание пигментов',66],['GLB product viewer',101],['таймлайн прокрутки',1],['React Flow',74],['DESIGN.md',114],['диалог с клавиатуры',82]]){
   assert.ok(find(q).slice(0,3).some(c=>Number(c.id)===n),q+' → '+find(q).slice(0,3).map(c=>c.name))
 }

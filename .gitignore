@@ -4,6 +4,11 @@
 !/.gitattributes
 !/README.md
 !/design-playbook/
+!/maintenance/
+/maintenance/*
+!/maintenance/*.mjs
+!/maintenance/sources.json
+!/maintenance/README.md
 
 node_modules/
 .registry/
